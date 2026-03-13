@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>MPC Controller Demo</title>
+    <style>
+        body { 
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            max-width: 900px; margin: 0 auto; padding: 20px;
+            background: #0d1117; color: #c9d1d9;
+        }
+        h1 { color: #58a6ff; }
+        canvas { 
+            border: 1px solid #30363d; 
+            background: #161b22;
+            border-radius: 8px;
+            display: block; margin: 20px 0;
+        }
+        .controls { 
+            background: #161b22; padding: 20px; 
+            border-radius: 8px; margin: 20px 0;
+        }
+        button {
+            background: #238636; color: white;
+            border: none; padding: 10px 20px;
+            border-radius: 6px; cursor: pointer;
+            margin: 5px;
+        }
+        button:hover { background: #2ea043; }
+        .explanation {
+            background: #161b22; padding: 15px;
+            border-radius: 8px; margin: 10px 0;
+            border-left: 3px solid #58a6ff;
+        }
+        .log {
+            background: #161b22; padding: 10px;
+            border-radius: 6px; max-height: 200px; overflow-y: auto;
+            font-family: monospace; font-size: 12px;
+        }
+    </style>
+</head>
+<body>
+    <h1>🎯 MPC: Model Predictive Control Demo</h1>
+    <p>Watch how MPC plans action sequences to reach the goal!</p>
+    
+    <div class="explanation">
+        <strong>How MPC works:</strong><br>
+        1. Given current state, generate K random action sequences<br>
+        2. Use learned model to predict outcomes<br>
+        3. Pick best sequence, execute only first action<br>
+        4. Repeat at next step (receding horizon)
+    </div>
+
+    <canvas id="canvas" width="800" height="400"></canvas>
+
+    <div class="controls">
+        <button onclick="start()">▶ Start</button>
+        <button onclick="pause()">⏸ Pause</button>
+        <button onclick="reset()">🔄 Reset</button>
+        <button onclick="step()">Step</button>
+        <label style="display:inline; margin-left:20px;">
+            Planning Iterations: <input type="range" id="iters" min="10" max="200" value="50">
+            <span id="iterVal">50</span>
+        </label>
+    </div>
+
+    <div class="log" id="log"></div>
+
+    <div class="explanation">
+        <strong>Legend:</strong><br>
+        🟢 Agent | ⭐ Goal | 🔵 Trajectories (planned)
+    </div>
+
+    <script>
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d');
+        
+        // Simple 2D dynamics: x_{t+1} = x_t + v_t, v_{t+1} = v_t + a_t
+        let agent = { x: 50, y: 350, vx: 0, vy: 0 };
+        let goal = { x: 750, y: 50 };
+        let running = false;
+        let trajectories = [];
+        let episode = 0;
+        
+        function dynamics(state, action, steps=10) {
+            // Simple physics with some noise for exploration
+            let s = {...state};
+            let path = [s];
+            for (let i = 0; i < steps; i++) {
+                s.vx = s.vx * 0.95 + action.ax * 0.5;
+                s.vy = s.vy * 0.95 + action.ay * 0.5;
+                s.x += s.vx;
+                s.y += s.vy;
+                s.x = Math.max(10, Math.min(790, s.x));
+                s.y = Math.max(10, Math.min(390, s.y));
+                path.push({...s});
+            }
+            return path;
+        }
+        
+        function reward(path) {
+            const end = path[path.length - 1];
+            const dist = Math.sqrt((end.x - goal.x) ** 2 + (end.y - goal.y) ** 2);
+            // Prefer shorter paths, penalize energy
+            return 1000 - dist - path.length * 0.5;
+        }
+        
+        function mpc(iterations) {
+            const bestSeq = { reward: -Infinity, actions: [], path: [] };
+            
+            for (let i = 0; i < iterations; i++) {
+                // Random action sequence
+                const actions = [];
+                for (let t = 0; t < 8; t++) {
+                    actions.push({
+                        ax: (Math.random() - 0.5) * 2,
+                        ay: (Math.random() - 0.5) * 2
+                    });
+                }
+                
+                const path = dynamics(agent, actions[0], 8);
+                const r = reward(path);
+                
+                if (r > bestSeq.reward) {
+                    bestSeq = { reward: r, actions, path };
+                }
+            }
+            
+            return bestSeq;
+        }
+        
+        function draw() {
+            ctx.fillStyle = '#0d1117';
+            ctx.fillRect(0, 0, 800, 400);
+            
+            // Grid
+            ctx.strokeStyle = '#21262d';
+            for (let i = 0; i < 800; i += 50) {
+                ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i, 400); ctx.stroke();
+            }
+            for (let i = 0; i < 400; i += 50) {
+                ctx.beginPath(); ctx.moveTo(0, i); ctx.lineTo(800, i); ctx.stroke();
+            }
+            
+            // Goal
+            ctx.fillStyle = '#ffd700';
+            ctx.beginPath();
+            ctx.arc(goal.x, goal.y, 15, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = '#ffd700';
+            ctx.font = '20px Arial';
+            ctx.fillText('⭐', goal.x - 10, goal.y - 20);
+            
+            // Planned trajectories
+            trajectories.forEach(traj => {
+                ctx.strokeStyle = 'rgba(88, 166, 255, 0.3)';
+                ctx.lineWidth = 2;
+                ctx.beginPath();
+                traj.path.forEach((p, i) => {
+                    if (i === 0) ctx.moveTo(p.x, p.y);
+                    else ctx.lineTo(p.x, p.y);
+                });
+                ctx.stroke();
+            });
+            
+            // Agent
+            ctx.fillStyle = '#3fb950';
+            ctx.beginPath();
+            ctx.arc(agent.x, agent.y, 12, 0, Math.PI * 2);
+            ctx.fill();
+            
+            // Velocity vector
+            ctx.strokeStyle = '#3fb950';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(agent.x, agent.y);
+            ctx.lineTo(agent.x + agent.vx * 10, agent.y + agent.vy * 10);
+            ctx.stroke();
+        }
+        
+        function step() {
+            const iters = parseInt(document.getElementById('iters').value);
+            document.getElementById('iterVal').textContent = iters;
+            
+            const result = mpc(iters);
+            trajectories = [result.path];
+            
+            // Execute first action
+            if (result.actions.length > 0) {
+                const a = result.actions[0];
+                agent.vx += a.ax;
+                agent.vy += a.ay;
+            }
+            
+            agent.x += agent.vx;
+            agent.y += agent.vy;
+            agent.x = Math.max(10, Math.min(790, agent.x));
+            agent.y = Math.max(10, Math.min(390, agent.y));
+            
+            const dist = Math.sqrt((agent.x - goal.x) ** 2 + (agent.y - goal.y) ** 2);
+            
+            episode++;
+            const log = document.getElementById('log');
+            log.innerHTML = `Episode ${episode}: dist=${dist.toFixed(1)}, best_reward=${result.reward.toFixed(1)}<br>` + log.innerHTML;
+            
+            if (dist < 20) {
+                log.innerHTML = `🎉 GOAL REACHED! Episode ${episode}<br>` + log.innerHTML;
+                reset();
+            }
+            
+            draw();
+        }
+        
+        function start() {
+            running = true;
+            animate();
+        }
+        
+        function pause() {
+            running = false;
+        }
+        
+        function reset() {
+            agent = { x: 50, y: 350, vx: 0, vy: 0 };
+            trajectories = [];
+            episode = 0;
+            draw();
+        }
+        
+        function animate() {
+            if (running) {
+                step();
+                setTimeout(() => requestAnimationFrame(animate), 100);
+            }
+        }
+        
+        document.getElementById('iters').addEventListener('input', (e) => {
+            document.getElementById('iterVal').textContent = e.target.value;
+        });
+        
+        draw();
+    </script>
+</body>
+</html>

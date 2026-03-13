@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Latent Dynamics Demo - World Model</title>
+    <style>
+        body { 
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            max-width: 900px; margin: 0 auto; padding: 20px;
+            background: #0d1117; color: #c9d1d9;
+        }
+        h1 { color: #58a6ff; }
+        canvas { 
+            border: 1px solid #30363d; 
+            background: #161b22;
+            border-radius: 8px;
+            margin: 10px 0;
+        }
+        .controls { 
+            background: #161b22; padding: 20px; 
+            border-radius: 8px; margin: 20px 0;
+        }
+        button {
+            background: #238636; color: white;
+            border: none; padding: 10px 20px;
+            border-radius: 6px; cursor: pointer;
+            margin: 5px;
+        }
+        button:hover { background: #2ea043; }
+        .explanation {
+            background: #161b22; padding: 15px;
+            border-radius: 8px; margin: 10px 0;
+            border-left: 3px solid #58a6ff;
+        }
+        .stats {
+            display: flex; gap: 20px; flex-wrap: wrap;
+        }
+        .stat {
+            background: #161b22; padding: 10px 20px;
+            border-radius: 6px;
+        }
+        .stat-value {
+            font-size: 24px; color: #58a6ff; font-weight: bold;
+        }
+    </style>
+</head>
+<body>
+    <h1>🔮 Latent Dynamics: Prediction vs Reality</h1>
+    <p>Demonstrating how prediction errors compound over time in world models.</p>
+    
+    <div class="explanation">
+        <strong>The Problem:</strong> In world models, we predict the next latent state: z<sub>t+1</sub> = f(z<sub>t</sub>, a<sub>t</sub>).
+        Small errors accumulate → predictions drift from reality over long horizons!
+    </div>
+
+    <canvas id="canvas" width="800" height="400"></canvas>
+
+    <div class="stats">
+        <div class="stat">
+            <div>Horizon</div>
+            <div class="stat-value" id="horizon">0</div>
+        </div>
+        <div class="stat">
+            <div>Prediction Error</div>
+            <div class="stat-value" id="error">0.00</div>
+        </div>
+        <div class="stat">
+            <div>Steps/sec</div>
+            <div class="stat-value" id="fps">0</div>
+        </div>
+    </div>
+
+    <div class="controls">
+        <button onclick="startSimulation()">▶ Start</button>
+        <button onclick="pauseSimulation()">⏸ Pause</button>
+        <button onclick="resetSimulation()">🔄 Reset</button>
+        <button onclick="toggleMode()">🔀 Switch to: <span id="modeBtn">Noisy Dynamics</span></button>
+        
+        <label style="display:block; margin-top:15px;">
+            Speed: <input type="range" id="speed" min="1" max="10" value="3">
+        </label>
+    </div>
+
+    <div class="explanation">
+        <strong>How to read:</strong><br>
+        🟢 Green = Ground truth trajectory<br>
+        🔴 Red = Predicted trajectory (world model)<br>
+        <strong>Notice:</strong> As horizon increases, red diverges from green!
+    </div>
+
+    <script>
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d');
+        
+        let state = { x: 100, y: 200, vx: 2, vy: 0 };
+        let predicted = { x: 100, y: 200, vx: 2, vy: 0 };
+        let noisyPredicted = { x: 100, y: 200, vx: 2, vy: 0 };
+        
+        let running = false;
+        let horizon = 0;
+        let useNoisy = false;
+        let lastTime = 0;
+        let trajectory = [];
+        let predTrajectory = [];
+        
+        function resetSimulation() {
+            state = { x: 100, y: 200, vx: 2, vy: 0 };
+            predicted = { x: 100, y: 200, vx: 2, vy: 0 };
+            noisyPredicted = { x: 100, y: 200, vx: 2, vy: 0 };
+            horizon = 0;
+            trajectory = [{...state}];
+            predTrajectory = [{...predicted}];
+            draw();
+        }
+        
+        function update() {
+            if (!running) return;
+            
+            const speed = parseInt(document.getElementById('speed').value);
+            
+            // Real physics (simple pendulum-like motion)
+            state.vy += 0.1;
+            state.vx += Math.sin(horizon * 0.1) * 0.1;
+            state.x += state.vx * speed * 0.5;
+            state.y += state.vy * speed * 0.5;
+            state.y = Math.min(350, Math.max(50, state.y));
+            state.x = Math.min(750, Math.max(50, state.x));
+            
+            // World model prediction (learned dynamics)
+            predicted.vy += 0.1;  // correct model
+            predicted.vx += Math.sin(horizon * 0.1) * 0.1;
+            predicted.x += predicted.vx * speed * 0.5;
+            predicted.y += predicted.vy * speed * 0.5;
+            predicted.y = Math.min(350, Math.max(50, predicted.y));
+            predicted.x = Math.min(750, Math.max(50, predicted.x));
+            
+            // Noisy world model (imperfect learning)
+            if (useNoisy) {
+                noisyPredicted.vy += 0.1 + (Math.random() - 0.5) * 0.15;
+                noisyPredicted.vx += Math.sin(horizon * 0.1) * 0.1 + (Math.random() - 0.5) * 0.1;
+                noisyPredicted.x += noisyPredicted.vx * speed * 0.5;
+                noisyPredicted.y += noisyPredicted.vy * speed * 0.5;
+                noisyPredicted.y = Math.min(350, Math.max(50, noisyPredicted.y));
+                noisyPredicted.x = Math.min(750, Math.max(50, noisyPredicted.x));
+            }
+            
+            horizon += speed;
+            trajectory.push({...state});
+            predTrajectory.push({...useNoisy ? noisyPredicted : predicted});
+            
+            if (trajectory.length > 200) {
+                trajectory.shift();
+                predTrajectory.shift();
+            }
+            
+            const error = Math.sqrt(
+                Math.pow(state.x - (useNoisy ? noisyPredicted.x : predicted.x), 2) +
+                Math.pow(state.y - (useNoisy ? noisyPredicted.y : predicted.y), 2)
+            );
+            
+            document.getElementById('horizon').textContent = horizon;
+            document.getElementById('error').textContent = error.toFixed(2);
+            
+            draw();
+            
+            const now = performance.now();
+            document.getElementById('fps').textContent = Math.round(1000 / (now - lastTime));
+            lastTime = now;
+        }
+        
+        function draw() {
+            ctx.fillStyle = '#0d1117';
+            ctx.fillRect(0, 0, 800, 400);
+            
+            // Draw grid
+            ctx.strokeStyle = '#21262d';
+            ctx.lineWidth = 1;
+            for (let i = 0; i < 800; i += 50) {
+                ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i, 400); ctx.stroke();
+            }
+            for (let i = 0; i < 400; i += 50) {
+                ctx.beginPath(); ctx.moveTo(0, i); ctx.lineTo(800, i); ctx.stroke();
+            }
+            
+            // Draw ground truth trajectory
+            ctx.strokeStyle = '#3fb950';
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            trajectory.forEach((p, i) => {
+                if (i === 0) ctx.moveTo(p.x, p.y);
+                else ctx.lineTo(p.x, p.y);
+            });
+            ctx.stroke();
+            
+            // Draw predicted trajectory
+            ctx.strokeStyle = useNoisy ? '#f85149' : '#f0883e';
+            ctx.lineWidth = 3;
+            ctx.setLineDash([5, 5]);
+            ctx.beginPath();
+            predTrajectory.forEach((p, i) => {
+                if (i === 0) ctx.moveTo(p.x, p.y);
+                else ctx.lineTo(p.x, p.y);
+            });
+            ctx.stroke();
+            ctx.setLineDash([]);
+            
+            // Draw current positions
+            ctx.fillStyle = '#3fb950';
+            ctx.beginPath();
+            ctx.arc(state.x, state.y, 10, 0, Math.PI * 2);
+            ctx.fill();
+            
+            ctx.fillStyle = useNoisy ? '#f85149' : '#f0883e';
+            ctx.beginPath();
+            const pred = useNoisy ? noisyPredicted : predicted;
+            ctx.arc(pred.x, pred.y, 10, 0, Math.PI * 2);
+            ctx.fill();
+        }
+        
+        function startSimulation() {
+            running = true;
+            lastTime = performance.now();
+            animate();
+        }
+        
+        function pauseSimulation() {
+            running = false;
+        }
+        
+        function toggleMode() {
+            useNoisy = !useNoisy;
+            document.getElementById('modeBtn').textContent = useNoisy ? 'Clean Dynamics' : 'Noisy Dynamics';
+            resetSimulation();
+        }
+        
+        function animate() {
+            if (running) {
+                update();
+                requestAnimationFrame(animate);
+            }
+        }
+        
+        resetSimulation();
+    </script>
+</body>
+</html>

@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>VAE Visualizer - World Model Demo</title>
+    <style>
+        body { 
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            max-width: 900px; margin: 0 auto; padding: 20px;
+            background: #0d1117; color: #c9d1d9;
+        }
+        h1 { color: #58a6ff; }
+        .container { display: flex; gap: 20px; flex-wrap: wrap; }
+        .panel { flex: 1; min-width: 300px; }
+        canvas { 
+            border: 1px solid #30363d; 
+            background: #161b22;
+            border-radius: 8px;
+        }
+        .controls { 
+            background: #161b22; padding: 20px; 
+            border-radius: 8px; margin: 20px 0;
+        }
+        input[type="range"] { width: 100%; }
+        label { display: block; margin: 10px 0; }
+        .value { color: #58a6ff; font-weight: bold; }
+        button {
+            background: #238636; color: white;
+            border: none; padding: 10px 20px;
+            border-radius: 6px; cursor: pointer;
+            margin: 5px;
+        }
+        button:hover { background: #2ea043; }
+        .explanation {
+            background: #161b22; padding: 15px;
+            border-radius: 8px; margin: 10px 0;
+            border-left: 3px solid #58a6ff;
+        }
+    </style>
+</head>
+<body>
+    <h1>🧠 VAE Latent Space Visualizer</h1>
+    <p>Interactive demo showing how latent variables control image generation.</p>
+    
+    <div class="explanation">
+        <strong>What is this?</strong> A Variational Autoencoder (VAE) compresses images into a small "latent vector" (like brain encoding).
+        By changing values in the latent space, we can smoothly interpolate between different images!
+    </div>
+
+    <div class="container">
+        <div class="panel">
+            <h3>Latent Variables (z)</h3>
+            <canvas id="canvas1" width="200" height="200"></canvas>
+            <div class="controls">
+                <label>z₁ (feature 1): <span id="v1" class="value">0.0</span>
+                    <input type="range" id="slider1" min="-2" max="2" step="0.1" value="0">
+                </label>
+                <label>z₂ (feature 2): <span id="v2" class="value">0.0</span>
+                    <input type="range" id="slider2" min="-2" max="2" step="0.1" value="0">
+                </label>
+                <label>z₃ (feature 3): <span id="v3" class="value">0.0</span>
+                    <input type="range" id="slider3" min="-2" max="2" step="0.1" value="0">
+                </label>
+                <label>z₄ (feature 4): <span id="v4" class="value">0.0</span>
+                    <input type="range" id="slider4" min="-2" max="2" step="0.1" value="0">
+                </label>
+            </div>
+        </div>
+        
+        <div class="panel">
+            <h3>Interpolation (z from -2 to +2)</h3>
+            <canvas id="canvas2" width="400" height="100"></canvas>
+            <div class="controls">
+                <button onclick="animateInterpolation()">▶ Play Animation</button>
+                <button onclick="randomize()">🎲 Random</button>
+            </div>
+        </div>
+    </div>
+
+    <h3>Understanding VAE</h3>
+    <div class="explanation">
+        <strong>Encoder:</strong> Compresses image → latent z<br>
+        <strong>Decoder:</strong> Reconstructs image from latent z<br>
+        <strong>KL Loss:</strong> Keeps latent "regularized" (Gaussian)
+    </div>
+
+    <script>
+        const canvas1 = document.getElementById('canvas1');
+        const canvas2 = document.getElementById('canvas2');
+        const ctx1 = canvas1.getContext('2d');
+        const ctx2 = canvas2.getContext('2d');
+        
+        let z = [0, 0, 0, 0];
+        
+        // Simulated decoder (would be neural network in real implementation)
+        function decode(z) {
+            const r = 100 + z[0] * 30 + z[2] * 20;
+            const g = 100 + z[1] * 30 + z[3] * 20;
+            const b = 150 + z[2] * 30 - z[0] * 20;
+            const size = 40 + z[0] * 15 + z[1] * 10;
+            const x = 100 + z[2] * 30;
+            const y = 100 + z[3] * 30;
+            return { r: Math.min(255, Math.max(0, r)), g, b, size, x, y };
+        }
+        
+        function drawSingle(ctx, zVals, w, h) {
+            const d = decode(zVals);
+            ctx.fillStyle = '#0d1117';
+            ctx.fillRect(0, 0, w, h);
+            
+            // Background gradient
+            const grad = ctx.createRadialGradient(d.x, d.y, 0, d.x, d.y, d.size * 2);
+            grad.addColorStop(0, `rgb(${d.r},${d.g},${d.b})`);
+            grad.addColorStop(1, '#0d1117');
+            ctx.fillStyle = grad;
+            ctx.beginPath();
+            ctx.arc(d.x, d.y, d.size * 2, 0, Math.PI * 2);
+            ctx.fill();
+            
+            // Center shape
+            ctx.fillStyle = `rgb(${255-d.r},${255-d.g},${255-d.b})`;
+            ctx.beginPath();
+            ctx.arc(d.x, d.y, d.size * 0.5, 0, Math.PI * 2);
+            ctx.fill();
+            
+            // Grid overlay to simulate "reconstruction"
+            ctx.strokeStyle = 'rgba(255,255,255,0.1)';
+            ctx.lineWidth = 1;
+            for (let i = 0; i < w; i += 10) {
+                ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i, h); ctx.stroke();
+            }
+            for (let i = 0; i < h; i += 10) {
+                ctx.beginPath(); ctx.moveTo(0, i); ctx.lineTo(w, i); ctx.stroke();
+            }
+        }
+        
+        function drawInterpolation() {
+            const w = 400, h = 100;
+            ctx2.fillStyle = '#0d1117';
+            ctx2.fillRect(0, 0, w, h);
+            
+            for (let i = 0; i < 10; i++) {
+                const t = i / 9;
+                const lerpZ = z.map(v => -2 + t * 4);
+                drawSingle(ctx2, lerpZ, 40, 100);
+                ctx2.save();
+                ctx2.translate(i * 40 + 20, 0);
+                ctx2.restore();
+            }
+        }
+        
+        function update() {
+            z = [
+                parseFloat(document.getElementById('slider1').value),
+                parseFloat(document.getElementById('slider2').value),
+                parseFloat(document.getElementById('slider3').value),
+                parseFloat(document.getElementById('slider4').value)
+            ];
+            document.getElementById('v1').textContent = z[0].toFixed(1);
+            document.getElementById('v2').textContent = z[1].toFixed(1);
+            document.getElementById('v3').textContent = z[2].toFixed(1);
+            document.getElementById('v4').textContent = z[3].toFixed(1);
+            
+            drawSingle(ctx1, z, 200, 200);
+            drawInterpolation();
+        }
+        
+        function animateInterpolation() {
+            let t = 0;
+            const anim = setInterval(() => {
+                t += 0.05;
+                if (t > 1) { clearInterval(anim); return; }
+                const interpZ = z.map(v => -2 + t * 4);
+                drawSingle(ctx1, interpZ, 200, 200);
+            }, 50);
+        }
+        
+        function randomize() {
+            document.getElementById('slider1').value = (Math.random() * 4 - 2).toFixed(1);
+            document.getElementById('slider2').value = (Math.random() * 4 - 2).toFixed(1);
+            document.getElementById('slider3').value = (Math.random() * 4 - 2).toFixed(1);
+            document.getElementById('slider4').value = (Math.random() * 4 - 2).toFixed(1);
+            update();
+        }
+        
+        ['slider1', 'slider2', 'slider3', 'slider4'].forEach(id => {
+            document.getElementById(id).addEventListener('input', update);
+        });
+        
+        update();
+    </script>
+</body>
+</html>

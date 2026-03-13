@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Car Racing - World Model Demo</title>
+    <style>
+        body { 
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            max-width: 900px; margin: 0 auto; padding: 20px;
+            background: #0d1117; color: #c9d1d9;
+        }
+        h1 { color: #58a6ff; }
+        canvas { 
+            border: 1px solid #30363d; 
+            background: #161b22;
+            border-radius: 8px;
+            display: block; margin: 20px 0;
+        }
+        .controls { 
+            background: #161b22; padding: 20px; 
+            border-radius: 8px; margin: 20px 0;
+        }
+        button {
+            background: #238636; color: white;
+            border: none; padding: 10px 20px;
+            border-radius: 6px; cursor: pointer;
+            margin: 5px;
+        }
+        button:hover { background: #2ea043; }
+        .explanation {
+            background: #161b22; padding: 15px;
+            border-radius: 8px; margin: 10px 0;
+            border-left: 3px solid #58a6ff;
+        }
+        .info {
+            display: flex; gap: 20px;
+        }
+        .stat {
+            background: #161b22; padding: 10px 20px;
+            border-radius: 6px;
+        }
+    </style>
+</head>
+<body>
+    <h1>🏎️ Car Racing: World Model Loop</h1>
+    <p>Complete world model loop: observe → encode → predict → act → repeat</p>
+    
+    <div class="explanation">
+        <strong>World Model Architecture:</strong><br>
+        1. <strong>Encoder:</strong> Image → latent z<br>
+        2. <strong>Dynamics:</strong> z + action → z_next<br>
+        3. <strong>Decoder:</strong> z_next → reconstructed image<br>
+        4. <strong>Policy:</strong> z → action (or use MPC)
+    </div>
+
+    <canvas id="canvas" width="800" height="300"></canvas>
+
+    <div class="info">
+        <div class="stat">Speed: <span id="speed">0</span></div>
+        <div class="stat">Score: <span id="score">0</span></div>
+        <div class="stat">Latent: <span id="latent">[0, 0, 0, 0]</span></div>
+    </div>
+
+    <div class="controls">
+        <button onclick="start()">▶ Start</button>
+        <button onclick="pause()">⏸ Pause</button>
+        <button onclick="reset()">🔄 Reset</button>
+        <label style="display:inline; margin-left:20px;">
+            Auto-drive: <input type="checkbox" id="auto" checked>
+        </label>
+    </div>
+
+    <div class="explanation">
+        <strong>Controls:</strong> Arrow keys to drive<br>
+        <strong>Goal:</strong> Collect coins (🟡) and avoid walls (🧱)
+    </div>
+
+    <script>
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d');
+        
+        let car = { x: 100, y: 150, angle: 0, speed: 0 };
+        let keys = {};
+        let running = false;
+        let score = 0;
+        let latent = [0, 0, 0, 0];
+        
+        // Simulated world model
+        function worldModel(z, action) {
+            // Simplified dynamics in latent space
+            // In real world model: z_next = f(z, action)
+            const dz0 = action.throttle * 0.3 - z[1] * 0.1;
+            const dz1 = action.turn * 0.2;
+            const dz2 = Math.sin(z[0]) * 0.1;
+            const dz3 = Math.cos(z[0]) * 0.1;
+            
+            return [
+                z[0] + dz0,
+                z[1] + dz1,
+                z[2] + dz2,
+                z[3] + dz3
+            ];
+        }
+        
+        function encoder(obs) {
+            // Image -> latent (simplified)
+            // In real VAE: CNN encoder
+            return [
+                (car.x - 400) / 400,
+                (car.y - 150) / 150,
+                car.speed / 10,
+                car.angle / Math.PI
+            ];
+        }
+        
+        function decoder(z) {
+            // Latent -> image reconstruction (simplified)
+            // In real VAE: deconv decoder
+            return {
+                x: z[0] * 400 + 400,
+                y: z[1] * 150 + 150
+            };
+        }
+        
+        function policy(z) {
+            // Simple auto-pilot
+            const targetY = 150 + Math.sin(z[0] * 2) * 100;
+            const targetX = 400 + Math.cos(z[1] * 2) * 200;
+            
+            return {
+                throttle: (targetX - car.x) * 0.01,
+                turn: (targetY - car.y) * 0.02
+            };
+        }
+        
+        const coins = [
+            { x: 300, y: 100, collected: false },
+            { x: 500, y: 200, collected: false },
+            { x: 700, y: 100, collected: false }
+        ];
+        
+        function update() {
+            if (!running) return;
+            
+            // Observe current state
+            const obs = { car: {...car }, coins: [...coins] };
+            
+            // Encode to latent
+            latent = encoder(obs);
+            
+            // Get action (auto or manual)
+            let action;
+            if (document.getElementById('auto').checked) {
+                action = policy(latent);
+            } else {
+                action = {
+                    throttle: keys['ArrowUp'] ? 0.2 : keys['ArrowDown'] ? -0.1 : 0,
+                    turn: keys['ArrowLeft'] ? -0.1 : keys['ArrowRight'] ? 0.1 : 0
+                };
+            }
+            
+            // Predict next latent (world model)
+            const predictedLatent = worldModel(latent, action);
+            
+            // Apply action to real car
+            car.speed += action.throttle;
+            car.speed *= 0.98; // friction
+            car.angle += action.turn;
+            car.x += Math.cos(car.angle) * car.speed * 5;
+            car.y += Math.sin(car.angle) * car.speed * 5;
+            
+            // Boundaries
+            car.x = Math.max(20, Math.min(780, car.x));
+            car.y = Math.max(20, Math.min(280, car.y));
+            
+            // Collect coins
+            coins.forEach(c => {
+                if (!c.collected) {
+                    const dist = Math.sqrt((car.x - c.x) ** 2 + (car.y - c.y) ** 2);
+                    if (dist < 30) {
+                        c.collected = true;
+                        score += 100;
+                    }
+                }
+            });
+            
+            // Update display
+            document.getElementById('speed').textContent = car.speed.toFixed(1);
+            document.getElementById('score').textContent = score;
+            document.getElementById('latent').textContent = '[' + latent.map(v => v.toFixed(2)).join(', ') + ']';
+            
+            draw();
+        }
+        
+        function draw() {
+            ctx.fillStyle = '#0d1117';
+            ctx.fillRect(0, 0, 800, 300);
+            
+            // Track
+            ctx.strokeStyle = '#30363d';
+            ctx.lineWidth = 40;
+            ctx.beginPath();
+            ctx.moveTo(100, 150);
+            ctx.bezierCurveTo(300, 50, 500, 250, 700, 150);
+            ctx.stroke();
+            
+            // Center line
+            ctx.strokeStyle = '#21262d';
+            ctx.lineWidth = 2;
+            ctx.setLineDash([10, 10]);
+            ctx.beginPath();
+            ctx.moveTo(100, 150);
+            ctx.bezierCurveTo(300, 50, 500, 250, 700, 150);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            
+            // Coins
+            coins.forEach(c => {
+                if (!c.collected) {
+                    ctx.fillStyle = '#ffd700';
+                    ctx.beginPath();
+                    ctx.arc(c.x, c.y, 10, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.font = '16px Arial';
+                    ctx.fillText('🟡', c.x - 8, c.y - 15);
+                }
+            });
+            
+            // Car
+            ctx.save();
+            ctx.translate(car.x, car.y);
+            ctx.rotate(car.angle);
+            ctx.fillStyle = '#f85149';
+            ctx.fillRect(-15, -10, 30, 20);
+            ctx.fillStyle = '#58a6ff';
+            ctx.beginPath();
+            ctx.moveTo(15, 0);
+            ctx.lineTo(25, -8);
+            ctx.lineTo(25, 8);
+            ctx.fill();
+            ctx.restore();
+            
+            // Latent visualization
+            const lx = 50, ly = 260;
+            ctx.fillStyle = '#161b22';
+            ctx.fillRect(lx, ly, 200, 30);
+            latent.forEach((v, i) => {
+                const barWidth = v * 30;
+                ctx.fillStyle = ['#f85149', '#ffd700', '#3fb950', '#58a6ff'][i];
+                ctx.fillRect(lx + i * 50 + 25, ly + 15, barWidth, 10);
+            });
+            ctx.fillStyle = '#8b949e';
+            ctx.font = '10px Arial';
+            ctx.fillText('Latent z', lx, ly - 5);
+        }
+        
+        function start() {
+            running = true;
+            animate();
+        }
+        
+        function pause() {
+            running = false;
+        }
+        
+        function reset() {
+            car = { x: 100, y: 150, angle: 0, speed: 0 };
+            score = 0;
+            coins.forEach(c => c.collected = false);
+            latent = [0, 0, 0, 0];
+            draw();
+        }
+        
+        function animate() {
+            if (running) {
+                update();
+                requestAnimationFrame(animate);
+            }
+        }
+        
+        document.addEventListener('keydown', e => keys[e.key] = true);
+        document.addEventListener('keyup', e => keys[e.key] = false);
+        
+        draw();
+    </script>
+</body>
+</html>
